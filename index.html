@@ -46,7 +46,7 @@ iframe{flex:1;width:100%;border:0;background:#fff}
   <iframe id="frame" title="学习内容"></iframe>
 </div>
 <script>
-const CFG={salt:"ZQjaDqeQPzQNb8v4kTS4lQ==",iv:"rp5rFrJJkO5nzdzj",pdfIv:"9IeW6x78QFt3s6uC",iter:600000};
+const CFG={salt:"x5TO3c6Pw1p0UuT3pPnMMQ==",iv:"iSKa5TQ/yz7FqcmW",pdfIv:"ioImJeGG3aPvoYhz",iter:600000};
 const $=id=>document.getElementById(id);
 let FILES=null, KEY=null, stack=[], current=null;
 const b64=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
@@ -58,7 +58,7 @@ async function derive(pw){
 }
 async function unlock(pw){
   KEY=await derive(pw);
-  const buf=await (await fetch("payload.bin")).arrayBuffer();
+  const buf=await (await fetch("payload.bin",{cache:"no-store"})).arrayBuffer();
   const plain=await crypto.subtle.decrypt({name:"AES-GCM",iv:b64(CFG.iv)},KEY,buf);
   const stream=new Blob([plain]).stream().pipeThrough(new DecompressionStream("gzip"));
   FILES=JSON.parse(await new Response(stream).text());
@@ -138,7 +138,7 @@ $("home").onclick=()=>nav("study/index.html","","",true);
 $("lockbtn").onclick=()=>{FILES=null;KEY=null;stack=[];current=null;localStorage.removeItem("exam8.pw");$("pw").value="";$("app").style.display="none";$("lock").style.display="flex";$("frame").srcdoc="";};
 async function openPdf(){
   try{
-    const buf=await (await fetch("pdf.bin")).arrayBuffer();
+    const buf=await (await fetch("pdf.bin",{cache:"no-store"})).arrayBuffer();
     const plain=await crypto.subtle.decrypt({name:"AES-GCM",iv:b64(CFG.pdfIv)},KEY,buf);
     const url=URL.createObjectURL(new Blob([plain],{type:"application/pdf"}));
     window.open(url,"_blank");
