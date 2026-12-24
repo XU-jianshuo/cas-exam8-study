@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, noarchive">
+<title>CAS Exam 8 学习站</title>
+<style>
+:root{color-scheme:light dark}
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif}
+#lock{min-height:100dvh;display:flex;align-items:center;justify-content:center;padding:24px}
+.card{width:min(380px,100%);border:1px solid #8884;border-radius:16px;padding:28px 24px}
+.card h1{font-size:22px;margin:0 0 6px}
+.card p{opacity:.75;font-size:14px;line-height:1.6;margin:0 0 18px}
+input[type=password]{width:100%;padding:12px 14px;font-size:16px;border:1px solid #8886;border-radius:10px;background:transparent;color:inherit}
+label.remember{display:flex;gap:8px;align-items:center;font-size:14px;margin:14px 0;opacity:.85}
+button{cursor:pointer;border:1px solid #8886;background:transparent;color:inherit;border-radius:10px;padding:10px 16px;font-size:15px}
+#unlock{width:100%;background:#2563eb;border-color:#2563eb;color:#fff;font-weight:600}
+#err{color:#dc2626;font-size:14px;min-height:20px;margin-top:12px}
+#app{display:none;height:100dvh;flex-direction:column}
+#bar{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid #8884}
+#bar button{padding:6px 12px;font-size:14px}
+#path{flex:1;font-size:13px;opacity:.7;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+iframe{flex:1;width:100%;border:0;background:#fff}
+</style>
+</head>
+<body>
+<div id="lock">
+  <form class="card" id="form">
+    <h1>CAS Exam 8 学习站</h1>
+    <p>内容已加密，输入阅读密码后在本机浏览器解密显示。密码不会发送到任何服务器。</p>
+    <input type="password" id="pw" autocomplete="current-password" placeholder="阅读密码" autofocus>
+    <label class="remember"><input type="checkbox" id="remember"> 在这台设备记住密码</label>
+    <button id="unlock" type="submit">解锁</button>
+    <div id="err"></div>
+  </form>
+</div>
+<div id="app">
+  <div id="bar">
+    <button id="back" type="button">← 返回</button>
+    <button id="home" type="button">总目录</button>
+    <span id="path"></span>
+    <button id="lockbtn" type="button">锁定</button>
+  </div>
+  <iframe id="frame" title="学习内容"></iframe>
+</div>
+<script>
+const CFG={salt:"KzOdSpUPfqUGzcM8xkPSvg==",iv:"aaBNttYq0baz/PHO",pdfIv:"3A3+YPY3+9gCsOWv",iter:600000};
+const $=id=>document.getElementById(id);
+let FILES=null, KEY=null, stack=[], current=null;
+const b64=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+window.__examGetFile=p=>FILES[p];
+
+async function derive(pw){
+  const km=await crypto.subtle.importKey("raw",new TextEncoder().encode(pw),"PBKDF2",false,["deriveKey"]);
+  return crypto.subtle.deriveKey({name:"PBKDF2",salt:b64(CFG.salt),iterations:CFG.iter,hash:"SHA-256"},km,{name:"AES-GCM",length:256},false,["decrypt"]);
+}
+async function unlock(pw){
+  KEY=await derive(pw);
+  const buf=await (await fetch("payload.bin")).arrayBuffer();
+  const plain=await crypto.subtle.decrypt({name:"AES-GCM",iv:b64(CFG.iv)},KEY,buf);
+  const stream=new Blob([plain]).stream().pipeThrough(new DecompressionStream("gzip"));
+  FILES=JSON.parse(await new Response(stream).text());
+  $("lock").style.display="none";$("app").style.display="flex";
+  nav("study/index.html","","",true);
+}
+$("form").addEventListener("submit",async e=>{
+  e.preventDefault();$("err").textContent="解密中…";
+  const pw=$("pw").value.trim();
+  try{await unlock(pw);
+    if($("remember").checked)localStorage.setItem("exam8.pw",pw);else localStorage.removeItem("exam8.pw");
+  }catch(err){$("err").textContent="密码不对，或内容加载失败。再试一次。";KEY=null;FILES=null;}
+});
+const saved=localStorage.getItem("exam8.pw");
+if(saved){$("pw").value=saved;$("remember").checked=true;unlock(saved).catch(()=>{$("err").textContent="记住的密码已失效，请重新输入。";localStorage.removeItem("exam8.pw");});}
+
+function resolve(base,rel){
+  const parts=base.split("/").slice(0,-1);
+  for(const seg of rel.split("/")){if(seg===".." )parts.pop();else if(seg!=="."&&seg!=="")parts.push(seg);}
+  return parts.join("/");
+}
+function render(path,query,hash){
+  let html=FILES[path];
+  if(html==null){html="<!doctype html><meta charset=utf-8><body style='font-family:sans-serif;padding:24px'><h2>未找到</h2><p>"+path+"</p>";}
+  if(!/\.html?$/.test(path)){
+    html="<!doctype html><meta charset=utf-8><body style='font-family:sans-serif;padding:24px;max-width:860px;margin:auto;line-height:1.7'><pre style='white-space:pre-wrap'>"+html.replace(/&/g,"&amp;").replace(/</g,"&lt;")+"</pre>";
+  }
+  const doc=new DOMParser().parseFromString(html,"text/html");
+  const deferred=[];
+  doc.querySelectorAll('link[rel="stylesheet"][href]').forEach(l=>{
+    const href=l.getAttribute("href");if(/^https?:/.test(href))return;
+    const css=FILES[resolve(path,href)];if(css==null)return;
+    const st=doc.createElement("style");st.textContent=css;l.replaceWith(st);
+  });
+  doc.querySelectorAll("script[src]").forEach(s=>{
+    const src=s.getAttribute("src");if(/^https?:/.test(src))return;
+    let code=FILES[resolve(path,src)];if(code==null){s.remove();return;}
+    code=code.replace("new URLSearchParams(location.search)",'new URLSearchParams(window.__QUERY__||"")')
+      .replace('const s=document.createElement("script");s.src="data/"+selected[0]+".js";s.onload=()=>read(window.TIA_CHAPTER);s.onerror=()=>contents("该章尚未完成校译。");document.body.append(s);',
+               'try{eval(window.__getFile("tia/data/"+selected[0]+".js"));read(window.TIA_CHAPTER)}catch(e){contents("该章尚未完成校译。")}');
+    const ns=doc.createElement("script");ns.textContent=code.replace(/<\/script/gi,"<\\/script");
+    if(s.hasAttribute("defer")){deferred.push(ns);s.remove();}else s.replaceWith(ns);
+  });
+  const boot=doc.createElement("script");
+  boot.textContent="window.__QUERY__="+JSON.stringify(query?("?"+query):"")+";window.__getFile=p=>parent.__examGetFile(p);";
+  doc.head.prepend(boot);
+  doc.querySelectorAll("a[href]").forEach(a=>{
+    const href=a.getAttribute("href");
+    if(/^https?:/.test(href)){a.target="_blank";a.rel="noopener";return;}
+    if(href.startsWith("#")){a.dataset.anchor=href.slice(1);a.removeAttribute("href");a.style.cursor="pointer";return;}
+    const [p,q]=href.split("?");const [pp,h]=(p||"").split("#");
+    const target=pp?resolve(path,decodeURIComponent(pp)):path;
+    if(/\.pdf$/i.test(target)){a.dataset.pdf="1";a.removeAttribute("href");a.style.cursor="pointer";return;}
+    a.dataset.nav=target;a.dataset.query=q||"";a.dataset.hash=h||"";a.removeAttribute("href");a.style.cursor="pointer";
+  });
+  deferred.forEach(ns=>doc.body.append(ns));
+  const frame=$("frame");
+  frame.onload=()=>{
+    const d=frame.contentDocument;
+    d.addEventListener("click",e=>{
+      const a=e.target.closest("a");if(!a)return;
+      if(a.dataset.nav){e.preventDefault();nav(a.dataset.nav,a.dataset.query,a.dataset.hash);}
+      else if(a.dataset.anchor){e.preventDefault();const el=d.getElementById(decodeURIComponent(a.dataset.anchor));if(el)el.scrollIntoView();}
+      else if(a.dataset.pdf){e.preventDefault();openPdf();}
+    });
+    if(hash){const el=d.getElementById(decodeURIComponent(hash));if(el)setTimeout(()=>el.scrollIntoView(),50);}
+  };
+  frame.srcdoc="<!doctype html>\n"+doc.documentElement.outerHTML;
+  $("path").textContent=path+(query?"?"+query:"");
+}
+function nav(path,query,hash,reset){
+  if(reset)stack=[];else if(current)stack.push(current);
+  current={path,query,hash};render(path,query,hash);
+}
+$("back").onclick=()=>{const prev=stack.pop();if(prev){current=prev;render(prev.path,prev.query,prev.hash);}};
+$("home").onclick=()=>nav("study/index.html","","",true);
+$("lockbtn").onclick=()=>{FILES=null;KEY=null;stack=[];current=null;localStorage.removeItem("exam8.pw");$("pw").value="";$("app").style.display="none";$("lock").style.display="flex";$("frame").srcdoc="";};
+async function openPdf(){
+  try{
+    const buf=await (await fetch("pdf.bin")).arrayBuffer();
+    const plain=await crypto.subtle.decrypt({name:"AES-GCM",iv:b64(CFG.pdfIv)},KEY,buf);
+    const url=URL.createObjectURL(new Blob([plain],{type:"application/pdf"}));
+    window.open(url,"_blank");
+  }catch(e){alert("PDF 解密失败");}
+}
+</script>
+</body>
+</html>
