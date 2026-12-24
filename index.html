@@ -118,6 +118,7 @@ function render(path,query,hash){
   const frame=$("frame");
   frame.onload=()=>{
     const d=frame.contentDocument;
+    if(current&&current.path.startsWith("tia/"))fixEn(d);
     d.addEventListener("click",e=>{
       const a=e.target.closest("a");if(!a)return;
       if(a.dataset.nav){e.preventDefault();nav(a.dataset.nav,a.dataset.query,a.dataset.hash);return;}
@@ -136,6 +137,68 @@ function render(path,query,hash){
   };
   frame.srcdoc="<!doctype html>\n"+doc.documentElement.outerHTML;
   $("path").textContent=path+(query?"?"+query:"");
+}
+// Parse raw PDF-extracted English text into blocks: p / table / pre
+function parseEnBlocks(text){
+  const clean=s=>s.replace(/\[\s+/g,"[").replace(/\s+\]/g,"]")
+    .replace(/\s+,/g,",").replace(/\s+;/g,";")
+    .replace(/([A-Za-z])\s+\./g,"$1.").replace(/\s{2,}/g," ").trim();
+  const lines=String(text).split("\n").filter(l=>{
+    const t=l.trim();
+    if(/^©/.test(t))return false;
+    if(/^[A-D]\.\d+\.\s/.test(t)&&/Chapter|Bahnemann|ASOP|ISO/.test(t)&&t.length>40)return false;
+    return true;
+  });
+  const cells=l=>l.trim().split(/\s{2,}/).map(s=>s.trim()).filter(Boolean);
+  const isTable=l=>{const c=cells(l);return l.trim().length<110&&((c.length>=3&&/[\d%]/.test(l))||(c.length===2&&/%/.test(l)&&/=/.test(l)));};
+  const isPre=l=>/^\s{8,}\S/.test(l)||(/ {3,}/.test(l.trim())&&/[=∑∫√∞≤≥]/.test(l)&&!/^\d+\./.test(l.trim()));
+  const blocks=[];let i=0;
+  while(i<lines.length){
+    const l=lines[i];
+    if(!l.trim()){i++;continue;}
+    if(isTable(l)){
+      const rows=[];
+      while(i<lines.length&&(isTable(lines[i])||(rows.length>=2&&cells(lines[i]).length>=3&&lines[i].trim().length<110))){rows.push(cells(lines[i]).map(clean));i++;}
+      if(rows.length>=2){blocks.push({type:"table",rows});continue;}
+      blocks.push({type:"p",text:clean(rows[0].join(" "))});continue;
+    }
+    if(isPre(l)){
+      const buf=[];
+      while(i<lines.length&&lines[i].trim()&&(isPre(lines[i])||isTable(lines[i])===false&&/^\s{2,}/.test(lines[i]))){buf.push(lines[i].replace(/\s+$/,""));i++;}
+      const ind=Math.min(...buf.filter(x=>x.trim()).map(x=>x.match(/^\s*/)[0].length));
+      blocks.push({type:"pre",text:buf.map(x=>x.slice(ind)).join("\n")});continue;
+    }
+    const buf=[l.trim()];i++;
+    while(i<lines.length&&lines[i].trim()&&!isTable(lines[i])&&!isPre(lines[i])){
+      buf.push(lines[i].trim());i++;
+      if(/[.!?:]$/.test(buf[buf.length-1])&&i<lines.length&&/^[A-Z(]/.test(lines[i].trim())&&buf.join(" ").length>240)break;
+    }
+    blocks.push({type:"p",text:clean(buf.join(" "))});
+  }
+  return blocks;
+}
+
+function fixEn(d){
+  const st=d.createElement("style");
+  st.textContent=".pair>.en{white-space:normal!important}.pair>.en p{margin:.55em 0}.en-pre{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.86em;line-height:1.5;overflow-x:auto;white-space:pre;background:#f2f5f8;border:1px solid #d9e1e9;border-radius:8px;padding:10px 12px;margin:.6em 0}";
+  d.head.append(st);
+  d.querySelectorAll(".pair>.en").forEach(el=>{
+    const blocks=parseEnBlocks(el.textContent);el.textContent="";
+    for(const b of blocks){
+      if(b.type==="table"){
+        const wrap=d.createElement("div");wrap.className="table-wrap";
+        const tb=d.createElement("table");tb.className="data-table";
+        b.rows.forEach((cells,r)=>{const tr=d.createElement("tr");
+          cells.forEach(c=>{const cell=d.createElement(r===0?"th":"td");cell.textContent=c;tr.append(cell);});
+          tb.append(tr);});
+        wrap.append(tb);el.append(wrap);
+      }else if(b.type==="pre"){
+        const pre=d.createElement("div");pre.className="en-pre";pre.textContent=b.text;el.append(pre);
+      }else{
+        const p=d.createElement("p");p.textContent=b.text;el.append(p);
+      }
+    }
+  });
 }
 function nav(path,query,hash,reset){
   if(reset)stack=[];else if(current)stack.push(current);
