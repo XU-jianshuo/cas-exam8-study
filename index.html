@@ -46,7 +46,7 @@ iframe{flex:1;width:100%;border:0;background:#fff}
   <iframe id="frame" title="学习内容"></iframe>
 </div>
 <script>
-const CFG={salt:"x5TO3c6Pw1p0UuT3pPnMMQ==",iv:"iSKa5TQ/yz7FqcmW",pdfIv:"ioImJeGG3aPvoYhz",iter:600000};
+const CFG={salt:"dl5BOjzBQ/imaTmYrzXnVw==",iv:"I0os5BUIV5yKkUab",pdfIv:"lgMF8DALfUf0XGX3",iter:600000};
 const $=id=>document.getElementById(id);
 let FILES=null, KEY=null, stack=[], current=null;
 const b64=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
@@ -120,9 +120,17 @@ function render(path,query,hash){
     const d=frame.contentDocument;
     d.addEventListener("click",e=>{
       const a=e.target.closest("a");if(!a)return;
-      if(a.dataset.nav){e.preventDefault();nav(a.dataset.nav,a.dataset.query,a.dataset.hash);}
-      else if(a.dataset.anchor){e.preventDefault();const el=d.getElementById(decodeURIComponent(a.dataset.anchor));if(el)el.scrollIntoView();}
-      else if(a.dataset.pdf){e.preventDefault();openPdf();}
+      if(a.dataset.nav){e.preventDefault();nav(a.dataset.nav,a.dataset.query,a.dataset.hash);return;}
+      if(a.dataset.anchor){e.preventDefault();const el=d.getElementById(decodeURIComponent(a.dataset.anchor));if(el)el.scrollIntoView();return;}
+      if(a.dataset.pdf){e.preventDefault();openPdf();return;}
+      const href=a.getAttribute("href");if(!href||/^https?:/.test(href))return;
+      e.preventDefault();
+      if(href.startsWith("#")){const el=d.getElementById(decodeURIComponent(href.slice(1)));if(el)el.scrollIntoView();return;}
+      if(href.startsWith("?")){nav(current.path,href.slice(1),"");return;}
+      const [p,q]=href.split("?");const [pp,h]=(p||"").split("#");
+      const target=pp?resolve(current.path,decodeURIComponent(pp)):current.path;
+      if(/\.pdf$/i.test(target)){openPdf();return;}
+      nav(target,q||"",h||"");
     });
     if(hash){const el=d.getElementById(decodeURIComponent(hash));if(el)setTimeout(()=>el.scrollIntoView(),50);}
   };
