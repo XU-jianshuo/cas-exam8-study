@@ -207,6 +207,18 @@ function nav(path,query,hash,reset){
 $("back").onclick=()=>{const prev=stack.pop();if(prev){current=prev;render(prev.path,prev.query,prev.hash);}};
 $("home").onclick=()=>nav("study/index.html","","",true);
 $("lockbtn").onclick=()=>{FILES=null;KEY=null;stack=[];current=null;localStorage.removeItem("exam8.pw");$("pw").value="";$("app").style.display="none";$("lock").style.display="flex";$("frame").srcdoc="";};
+
+async function __examGetAudio(slug){
+  if(!KEY) throw new Error("locked");
+  if(!/^[a-z0-9-]+$/.test(String(slug||""))) throw new Error("bad slug");
+  const buf=await (await fetch("podcast/audio/"+slug+".bin",{cache:"no-store"})).arrayBuffer();
+  const bytes=new Uint8Array(buf);
+  if(bytes.length<13) throw new Error("short audio");
+  const plain=await crypto.subtle.decrypt({name:"AES-GCM",iv:bytes.slice(0,12)},KEY,bytes.slice(12));
+  return plain;
+}
+window.__examGetAudio=__examGetAudio;
+
 async function openPdf(){
   try{
     const buf=await (await fetch("pdf.bin",{cache:"no-store"})).arrayBuffer();
