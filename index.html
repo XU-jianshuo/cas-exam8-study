@@ -149,27 +149,94 @@ function parseEnBlocks(text){
     if(/^[A-D]\.\d+\.\s/.test(t)&&/Chapter|Bahnemann|ASOP|ISO/.test(t)&&t.length>40)return false;
     return true;
   });
-  const cells=l=>l.trim().split(/\s{2,}/).map(s=>s.trim()).filter(Boolean);
+  // Cells are separated by 2+ spaces; keep character positions so blank
+  // cells in triangular/sparse tables can be restored by column alignment.
+  // A run of plain amounts/numbers separated by single spaces in a header
+  // row is split into one cell per amount.
+  const numTok=/^\(?[$€£]?-?[\d,]+(?:\.\d+)?%?\)?$/;
+  const cellsPos=l=>{
+    const out=[];
+    for(const m of l.matchAll(/\S+(?: \S+)*/g)){
+      const seg=m[0],start=m.index,toks=seg.split(" ");
+      if(toks.length>1&&toks.every(t=>numTok.test(t))){
+        let pos=start;
+        for(const t of toks){out.push({text:t,start:pos,end:pos+t.length});pos+=t.length+1;}
+      }else out.push({text:seg,start,end:start+seg.length});
+    }
+    return out;
+  };
+  const cells=l=>cellsPos(l).map(c=>c.text);
   const isTable=l=>{const c=cells(l);return l.trim().length<110&&((c.length>=3&&/[\d%]/.test(l))||(c.length===2&&/%/.test(l)&&/=/.test(l)));};
+  // Formula fragments (Greek letters, lone operators/parens) split across
+  // wide spaces look like table rows but are display-math lines.
+  const frag=c=>/[αβΨ∑∫√]/.test(c)||/^[=×÷−+\-()[\]]+$/.test(c)||/^[A-Za-z][+\-−][A-Za-zαβ]$/.test(c);
+  const isFormula=l=>{const c=cells(l);return c.length>=2&&c.filter(frag).length>=Math.ceil(c.length/2);};
+  const ordinary=l=>(l.match(/[A-Za-z]{3,}/g)||[]).filter(w=>!/^(min|max|log|exp|var|for|and|the|where)$/i.test(w)).length;
+  // Short math-bearing line with few ordinary words: a display formula or a
+  // fraction numerator/denominator/middle line, not a prose sentence.
+  const isMath=l=>{const t=l.trim();return t.length>0&&t.length<=110&&/[=∑∫√∞≤≥×÷<>]/.test(t)&&ordinary(t)<=4&&!(/\.$/.test(t)&&ordinary(t)>=3);};
   const isPre=l=>/^\s{8,}\S/.test(l)||(/ {3,}/.test(l.trim())&&/[=∑∫√∞≤≥]/.test(l)&&!/^\d+\./.test(l.trim()));
+  const isFormulaLine=l=>isFormula(l)||isMath(l);
+  // Align ragged rows to the widest row's column centers, preserving blank
+  // cells. A cell spanning several columns (merged header/formula cells)
+  // is first split at the word boundary nearest each column boundary.
+  const alignRows=raw=>{
+    const rows=raw.map(cellsPos),maxCols=Math.max(...rows.map(r=>r.length));
+    const ref=rows.find(r=>r.length===maxCols),centers=ref.map(c=>(c.start+c.end)/2);
+    return rows.map(row0=>{
+      let row=row0.map(c=>({...c})),guard=0;
+      while(row.length<maxCols&&guard++<maxCols){
+        let best=null;
+        row.forEach((c,ci)=>{
+          for(let j=0;j<maxCols-1;j++){
+            if(c.start<=centers[j]&&c.end>=centers[j+1]&&c.text.includes(" ")){
+              const mid=(centers[j]+centers[j+1])/2;let bp=-1,bd=Infinity;
+              for(let k=0;k<c.text.length;k++)if(c.text[k]===" "){const d=Math.abs(c.start+k-mid);if(d<bd){bd=d;bp=k;}}
+              if(bp>0&&bp<c.text.length-1&&(!best||bd<best.bd))best={ci,bp,bd};
+            }
+          }
+        });
+        if(!best)break;
+        const c=row[best.ci],left=c.text.slice(0,best.bp),right=c.text.slice(best.bp+1);
+        row.splice(best.ci,1,{text:left,start:c.start,end:c.start+left.length},{text:right,start:c.start+best.bp+1,end:c.end});
+      }
+      const out=Array(maxCols).fill("");
+      if(row.length===maxCols){row.forEach((c,j)=>out[j]=clean(c.text));return out;}
+      const n=row.length,memo=new Map();
+      const solve=(ci,col)=>{
+        if(ci===n)return{cost:0,cols:[]};
+        if(col>=maxCols)return{cost:Infinity,cols:[]};
+        const key=ci+","+col;
+        if(memo.has(key))return memo.get(key);
+        let best=solve(ci,col+1);
+        const center=(row[ci].start+row[ci].end)/2,take=solve(ci+1,col+1);
+        const cost=Math.abs(center-centers[col])+take.cost;
+        if(cost<best.cost)best={cost,cols:[col,...take.cols]};
+        memo.set(key,best);return best;
+      };
+      const cols=solve(0,0).cols;
+      row.forEach((c,j)=>{if(cols[j]!=null)out[cols[j]]=clean(c.text);});
+      return out;
+    });
+  };
   const blocks=[];let i=0;
   while(i<lines.length){
     const l=lines[i];
     if(!l.trim()){i++;continue;}
-    if(isTable(l)){
-      const rows=[];
-      while(i<lines.length&&(isTable(lines[i])||(rows.length>=2&&cells(lines[i]).length>=3&&lines[i].trim().length<110))){rows.push(cells(lines[i]).map(clean));i++;}
-      if(rows.length>=2){blocks.push({type:"table",rows});continue;}
-      blocks.push({type:"p",text:clean(rows[0].join(" "))});continue;
+    if(isTable(l)&&!isFormula(l)){
+      const raw=[];
+      while(i<lines.length&&lines[i].trim()&&!isFormula(lines[i])&&(isTable(lines[i])||(raw.length>=2&&cells(lines[i]).length>=3&&lines[i].trim().length<110))){raw.push(lines[i]);i++;}
+      if(raw.length>=2){blocks.push({type:"table",rows:alignRows(raw)});continue;}
+      blocks.push({type:"p",text:clean(cells(raw[0]).join(" "))});continue;
     }
-    if(isPre(l)){
+    if(isPre(l)||isFormulaLine(l)){
       const buf=[];
-      while(i<lines.length&&lines[i].trim()&&(isPre(lines[i])||isTable(lines[i])===false&&/^\s{2,}/.test(lines[i]))){buf.push(lines[i].replace(/\s+$/,""));i++;}
+      while(i<lines.length&&lines[i].trim()&&(isPre(lines[i])||isFormulaLine(lines[i])||(!isTable(lines[i])&&/^\s{2,}/.test(lines[i])&&ordinary(lines[i])<=6))){buf.push(lines[i].replace(/\s+$/,""));i++;}
       const ind=Math.min(...buf.filter(x=>x.trim()).map(x=>x.match(/^\s*/)[0].length));
       blocks.push({type:"pre",text:buf.map(x=>x.slice(ind)).join("\n")});continue;
     }
     const buf=[l.trim()];i++;
-    while(i<lines.length&&lines[i].trim()&&!isTable(lines[i])&&!isPre(lines[i])){
+    while(i<lines.length&&lines[i].trim()&&!(isTable(lines[i])&&!isFormula(lines[i]))&&!isPre(lines[i])&&!isFormulaLine(lines[i])){
       buf.push(lines[i].trim());i++;
       if(/[.!?:]$/.test(buf[buf.length-1])&&i<lines.length&&/^[A-Z(]/.test(lines[i].trim())&&buf.join(" ").length>240)break;
     }
