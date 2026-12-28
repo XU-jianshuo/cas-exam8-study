@@ -45,7 +45,7 @@ iframe{flex:1;width:100%;border:0;background:#fff}
   </div>
   <iframe id="frame" title="学习内容"></iframe>
 </div>
-<script src="tia-visuals.js?v=20261228-p179"></script>
+<script src="tia-visuals.js?v=20261228-audit2"></script>
 <script>
 const CFG={salt:"aaQcFAnsIPf7HhFrjZhQQw==",iv:"D4rpv4taOM0XQmvr",pdfIv:"lPkWzhvAJzok1Uux",iter:600000};
 const $=id=>document.getElementById(id);
@@ -122,7 +122,7 @@ function render(path,query,hash){
   const frame=$("frame");
   frame.onload=()=>{
     const d=frame.contentDocument;
-    if(current&&current.path.startsWith("tia/")){fixEn(d);window.tiaVisuals.mount(d,decodePdf,openPdf);}else{window.tiaVisuals.release();}
+    if(current&&current.path.startsWith("tia/")){fixEn(d);window.tiaVisuals.mount(d,decodePdf,openPdf,(el,text)=>renderEnglish(d,el,text));}else{window.tiaVisuals.release();}
     d.addEventListener("click",e=>{
       const a=e.target.closest("a");if(!a)return;
       if(a.dataset.nav){e.preventDefault();nav(a.dataset.nav,a.dataset.query,a.dataset.hash);return;}
@@ -266,7 +266,11 @@ function fixEn(d){
   d.querySelectorAll(".pair>.en").forEach(el=>{
     const row=el.closest("#page-177 .pair");
     const source=row&&d.defaultView.TIA_CHAPTER?.pages?.find(p=>p.n===177)?.sections?.[Number(row.id.split("-s").pop())-1]?.en;
-    const blocks=parseEnBlocks(source||el.textContent);el.textContent="";
+    const text=source||el.textContent;el.textContent="";renderEnglish(d,el,text);
+  });
+}
+function renderEnglish(d,el,text){
+    const blocks=parseEnBlocks(text);
     for(const b of blocks){
       if(b.type==="table"){
         const wrap=d.createElement("div");wrap.className="table-wrap";
@@ -281,7 +285,6 @@ function fixEn(d){
         const p=d.createElement("p");p.textContent=b.text;el.append(p);
       }
     }
-  });
 }
 function nav(path,query,hash,reset){
   if(reset)stack=[];else if(current)stack.push(current);
