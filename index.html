@@ -45,6 +45,7 @@ iframe{flex:1;width:100%;border:0;background:#fff}
   </div>
   <iframe id="frame" title="学习内容"></iframe>
 </div>
+<script src="tia-visuals.js"></script>
 <script>
 const CFG={salt:"aaQcFAnsIPf7HhFrjZhQQw==",iv:"D4rpv4taOM0XQmvr",pdfIv:"lPkWzhvAJzok1Uux",iter:600000};
 const $=id=>document.getElementById(id);
@@ -99,6 +100,9 @@ function render(path,query,hash){
     code=code.replace("new URLSearchParams(location.search)",'new URLSearchParams(window.__QUERY__||"")')
       .replace('const s=document.createElement("script");s.src="data/"+selected[0]+".js";s.onload=()=>read(window.TIA_CHAPTER);s.onerror=()=>contents("该章尚未完成校译。");document.body.append(s);',
                'try{eval(window.__getFile("tia/data/"+selected[0]+".js"));read(window.TIA_CHAPTER)}catch(e){contents("该章尚未完成校译。")}');
+    if(resolve(path,src)==="tia/reader.js"){
+      code=code.replace('const lines=String(value).split("\\n");', 'const lines=String(value).split("\\n").map(l=>((l.match(/｜/g)||[]).length>=2?l.replace(/｜/g," | "):l));');
+    }
     const ns=doc.createElement("script");ns.textContent=code.replace(/<\/script/gi,"<\\/script");
     if(s.hasAttribute("defer")){deferred.push(ns);s.remove();}else s.replaceWith(ns);
   });
@@ -111,26 +115,26 @@ function render(path,query,hash){
     if(href.startsWith("#")){a.dataset.anchor=href.slice(1);a.removeAttribute("href");a.style.cursor="pointer";return;}
     const [p,q]=href.split("?");const [pp,h]=(p||"").split("#");
     const target=pp?resolve(path,decodeURIComponent(pp)):path;
-    if(/\.pdf$/i.test(target)){a.dataset.pdf="1";a.removeAttribute("href");a.style.cursor="pointer";return;}
+    if(/\.pdf$/i.test(target)){a.dataset.pdf="1";a.dataset.pdfPage=h||"";a.removeAttribute("href");a.style.cursor="pointer";return;}
     a.dataset.nav=target;a.dataset.query=q||"";a.dataset.hash=h||"";a.removeAttribute("href");a.style.cursor="pointer";
   });
   deferred.forEach(ns=>doc.body.append(ns));
   const frame=$("frame");
   frame.onload=()=>{
     const d=frame.contentDocument;
-    if(current&&current.path.startsWith("tia/"))fixEn(d);
+    if(current&&current.path.startsWith("tia/")){fixEn(d);window.tiaVisuals.mount(d,decodePdf,openPdf);}else{window.tiaVisuals.release();}
     d.addEventListener("click",e=>{
       const a=e.target.closest("a");if(!a)return;
       if(a.dataset.nav){e.preventDefault();nav(a.dataset.nav,a.dataset.query,a.dataset.hash);return;}
       if(a.dataset.anchor){e.preventDefault();const el=d.getElementById(decodeURIComponent(a.dataset.anchor));if(el)el.scrollIntoView();return;}
-      if(a.dataset.pdf){e.preventDefault();openPdf();return;}
+      if(a.dataset.pdf){e.preventDefault();openPdf(Number((a.dataset.pdfPage||a.hash||"").split("page=").pop())||1);return;}
       const href=a.getAttribute("href");if(!href||/^https?:/.test(href))return;
       e.preventDefault();
       if(href.startsWith("#")){const el=d.getElementById(decodeURIComponent(href.slice(1)));if(el)el.scrollIntoView();return;}
       if(href.startsWith("?")){nav(current.path,href.slice(1),"");return;}
       const [p,q]=href.split("?");const [pp,h]=(p||"").split("#");
       const target=pp?resolve(current.path,decodeURIComponent(pp)):current.path;
-      if(/\.pdf$/i.test(target)){openPdf();return;}
+      if(/\.pdf$/i.test(target)){openPdf(Number((a.dataset.pdfPage||a.hash||"").split("page=").pop())||1);return;}
       nav(target,q||"",h||"");
     });
     if(hash){const el=d.getElementById(decodeURIComponent(hash));if(el)setTimeout(()=>el.scrollIntoView(),50);}
@@ -223,6 +227,16 @@ function parseEnBlocks(text){
   while(i<lines.length){
     const l=lines[i];
     if(!l.trim()){i++;continue;}
+    if(/^\s*Challenge +Description +Primary Case Study\s*$/i.test(l)){
+      const rows=[l.trim().split(/ {2,}/)], start=i++;
+      while(i<lines.length && /^\s*\d+ {2,}\S/.test(lines[i])){
+        const row=lines[i].trim().split(/ {2,}/);
+        if(row.length!==3)break;
+        rows.push(row);i++;
+      }
+      if(rows.length>1){blocks.push({type:"table",rows});continue;}
+      i=start;
+    }
     if(isTable(l)&&!isFormula(l)){
       const raw=[];
       while(i<lines.length&&lines[i].trim()&&!isFormula(lines[i])&&(isTable(lines[i])||(raw.length>=2&&cells(lines[i]).length>=3&&lines[i].trim().length<110))){raw.push(lines[i]);i++;}
@@ -236,7 +250,7 @@ function parseEnBlocks(text){
       blocks.push({type:"pre",text:buf.map(x=>x.slice(ind)).join("\n")});continue;
     }
     const buf=[l.trim()];i++;
-    while(i<lines.length&&lines[i].trim()&&!(isTable(lines[i])&&!isFormula(lines[i]))&&!isPre(lines[i])&&!isFormulaLine(lines[i])){
+    while(i<lines.length&&lines[i].trim()&&!/^\s*Challenge +Description +Primary Case Study\s*$/i.test(lines[i])&&!(isTable(lines[i])&&!isFormula(lines[i]))&&!isPre(lines[i])&&!isFormulaLine(lines[i])){
       buf.push(lines[i].trim());i++;
       if(/[.!?:]$/.test(buf[buf.length-1])&&i<lines.length&&/^[A-Z(]/.test(lines[i].trim())&&buf.join(" ").length>240)break;
     }
@@ -250,7 +264,9 @@ function fixEn(d){
   st.textContent=".pair>.en{white-space:normal!important}.pair>.en p{margin:.55em 0}.en-pre{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.86em;line-height:1.5;overflow-x:auto;white-space:pre;background:#f2f5f8;border:1px solid #d9e1e9;border-radius:8px;padding:10px 12px;margin:.6em 0}";
   d.head.append(st);
   d.querySelectorAll(".pair>.en").forEach(el=>{
-    const blocks=parseEnBlocks(el.textContent);el.textContent="";
+    const row=el.closest("#page-177 .pair");
+    const source=row&&d.defaultView.TIA_CHAPTER?.pages?.find(p=>p.n===177)?.sections?.[Number(row.id.split("-s").pop())-1]?.en;
+    const blocks=parseEnBlocks(source||el.textContent);el.textContent="";
     for(const b of blocks){
       if(b.type==="table"){
         const wrap=d.createElement("div");wrap.className="table-wrap";
@@ -273,7 +289,7 @@ function nav(path,query,hash,reset){
 }
 $("back").onclick=()=>{const prev=stack.pop();if(prev){current=prev;render(prev.path,prev.query,prev.hash);}};
 $("home").onclick=()=>nav("study/index.html","","",true);
-$("lockbtn").onclick=()=>{FILES=null;KEY=null;stack=[];current=null;localStorage.removeItem("exam8.pw");$("pw").value="";$("app").style.display="none";$("lock").style.display="flex";$("frame").srcdoc="";};
+$("lockbtn").onclick=()=>{window.tiaVisuals.release();FILES=null;KEY=null;stack=[];current=null;localStorage.removeItem("exam8.pw");$("pw").value="";$("app").style.display="none";$("lock").style.display="flex";$("frame").srcdoc="";};
 
 async function __examGetAudio(slug){
   if(!KEY) throw new Error("locked");
@@ -286,13 +302,24 @@ async function __examGetAudio(slug){
 }
 window.__examGetAudio=__examGetAudio;
 
-async function openPdf(){
+async function decodePdf(){
+  const key=KEY;if(!key)throw new Error("locked");
+  const response=await fetch("pdf.bin",{cache:"no-store"});
+  if(!response.ok)throw new Error("PDF unavailable");
+  const buf=await response.arrayBuffer();
+  if(KEY!==key)throw new Error("locked");
+  return crypto.subtle.decrypt({name:"AES-GCM",iv:b64(CFG.pdfIv)},key,buf);
+}
+async function openPdf(page=1){
+  const tab=window.open("about:blank","_blank");
+  if(!tab){alert("请允许浏览器打开原版 PDF");return;}
+  tab.opener=null;
   try{
-    const buf=await (await fetch("pdf.bin",{cache:"no-store"})).arrayBuffer();
-    const plain=await crypto.subtle.decrypt({name:"AES-GCM",iv:b64(CFG.pdfIv)},KEY,buf);
+    const plain=await decodePdf();
     const url=URL.createObjectURL(new Blob([plain],{type:"application/pdf"}));
-    window.open(url,"_blank");
-  }catch(e){alert("PDF 解密失败");}
+    tab.location.replace(url+"#page="+page);
+    setTimeout(()=>URL.revokeObjectURL(url),120000);
+  }catch(e){tab.close();alert("PDF 解密失败");}
 }
 </script>
 </body>
