@@ -42,7 +42,8 @@
     .ep-tools{flex:1 1 390px}.ep-tools select{font:inherit;flex:1 1 auto;min-width:0;width:8em;max-width:100%;text-overflow:ellipsis}
     .ep-tools select,.ep-tools button,.ep-player button,.ep-chip{font-family:inherit;font-size:14px;font-weight:500;line-height:1.35;color:#16496e;background:#fff;border:1px solid #cdd9e3;border-radius:7px;padding:6px 8px;min-height:35px}
     .ep-tools button,.ep-player button,.ep-chip{cursor:pointer;flex:none;white-space:nowrap}
-    .ep-tools button:disabled{opacity:.35;cursor:default}.ep-tools .ep-play{background:#15548b;color:white;border-color:#15548b}
+    .ep-tools button:disabled{opacity:.35;cursor:default}.ep-tools .ep-play,.ep-player .ep-toggle{background:#15548b;color:white;border-color:#15548b;min-height:38px}
+    .ep-tools .ep-play{min-width:4.6em}.ep-player .ep-toggle{min-width:3.6em}
     .ep-tools button:hover:not(:disabled),.ep-chip:hover{filter:brightness(.94)}
     .ep-player{flex:1 0 100%;width:100%;margin:0}.ep-player[hidden],.ep-player [hidden]{display:none}
     .ep-player audio{flex:1;min-width:0;width:20px;height:36px}.ep-player span{font-size:.85rem;flex:1}
@@ -51,11 +52,67 @@
     .ep-chip{font-size:.82rem;font-weight:650;color:#134d76;background:#e6f1fa;border:0;min-height:30px;padding:5px 10px}
     .ep-more .ep-chip{color:#496275;background:#e9eff4}.ep-pin.ep-here .ep-chip{color:#fff;background:#15548b}
     .ep-pin .ep-link{font:inherit;font-size:.82rem;cursor:pointer;background:none;border:0;color:#15548b;padding:5px 4px;text-decoration:underline;text-underline-offset:3px}
+    .ep-pin .ep-chip.ep-current{background:#15548b;color:#fff;min-height:36px}
     .ep-pin+div.pair{margin-top:4px}.ep-page{font-size:.78rem;color:#4b6479;font-weight:500;white-space:nowrap}
     @media(max-width:700px){header .bar{padding:7px 12px;gap:6px}.ep-tools{flex-basis:100%}.ep-tools select{font-size:16px}.ep-tools button{padding:6px 8px}.ep-pin>strong{font-size:.9rem}}
   `;
-  let reader,bridge,pending;
+  let reader,bridge,pending,legacy;
+  const started=new WeakSet();
+  function verb(a){
+    if(a.ended)return "重播";
+    if(!a.paused){started.add(a);return "暂停"}
+    return a.currentTime>0||started.has(a)?"继续":"播放";
+  }
+  const mediaEvents=["play","playing","pause","ended","loadedmetadata","seeked","error","emptied"];
+  async function toggle(a,refresh){
+    if(!a.paused&&!a.ended){a.pause();refresh();return}
+    if(a.ended)a.currentTime=0;
+    try{const p=a.play();refresh();await p}catch{/* The native controls remain available. */}
+    refresh();
+  }
+  // The original playlist lives in the unlocked document. Keep its own
+  // controls, with a second, fixed button usable after scrolling away.
+  function watch(d){
+    legacy?.dispose();
+    const bar=document.getElementById("bar");
+    if(!bar)return;
+    let audio,button;
+    function clear(){button?.remove();button=null;audio=null}
+    function refresh(){
+      if(!audio||!button)return;
+      button.textContent=verb(audio);
+      button.title=button.textContent+"当前音频";
+      button.setAttribute("aria-label",button.title);
+    }
+    function changed(e){
+      const a=e.target;
+      if(a.tagName!=="AUDIO")return;
+      const own=a.closest(".ep-player");
+      if(e.type==="play"&&!a.paused){
+        if(audio&&audio!==a&&!audio.paused)audio.pause();
+        if(own){clear();return}
+        const reading=d.querySelector(".ep-player audio");
+        if(reading&&!reading.paused)reading.pause();
+        audio=a;
+        if(!button){
+          button=el(bar,"button","ep-audio-toggle");
+          button.onclick=()=>{if(audio)toggle(audio,refresh)};
+        }
+      }
+      if(e.type==="emptied")started.delete(a);
+      if(a!==audio)return;
+      if(e.type==="error"||(!a.getAttribute("src")&&!a.currentSrc&&e.type==="emptied"))clear();
+      else refresh();
+    }
+    for(const event of mediaEvents)d.addEventListener(event,changed,true);
+    legacy={dispose(){
+      for(const event of mediaEvents)d.removeEventListener(event,changed,true);
+      if(audio&&!audio.paused)audio.pause();
+      clear();
+    }};
+  }
   function reset(){
+    legacy?.dispose();legacy=null;
     reader?.dispose();reader=null;
     bridge?.remove();bridge=null;
     pending=null;
@@ -98,19 +155,39 @@
     prev.setAttribute("aria-label","上一集正文");next.setAttribute("aria-label","下一集正文");
     menu.setAttribute("aria-label","按播客集数跳到正文");
     for(const [n,,,i] of main)el(menu,"option",null,name(i)+" · "+titles[i-1]+" · p."+n).value=String(i);
-    const player=el(bar,"div","ep-player"),back=el(player,"button"),sound=el(player,"audio"),msg=el(player,"span"),close=el(player,"button","","×");
+    const player=el(bar,"div","ep-player"),back=el(player,"button"),transport=el(player,"button","ep-toggle"),sound=el(player,"audio"),msg=el(player,"span"),close=el(player,"button","","×");
     close.setAttribute("aria-label","关闭播放器");sound.controls=true;sound.preload="metadata";
     player.hidden=true;msg.setAttribute("role","status");
-    const anchors=[],starts=new Map(),other=new Map();
+    const anchors=[],starts=new Map(),other=new Map(),chips=[];
     let selected=1,playing=0,serial=0,objectURL=null,queued=0;
+    function refresh(){
+      const action=playing?(objectURL?verb(sound):"取消"):"";
+      const here=playing===selected;
+      play.textContent=here?action:"听本集";
+      play.setAttribute("aria-label",(here?action:"播放")+name(selected));
+      // When the reader has scrolled on, keep control of the previous
+      // episode next to its return link. Never change the reading position.
+      transport.hidden=!playing||here;
+      transport.textContent=action;
+      if(playing)transport.setAttribute("aria-label",action+name(playing));
+      for(const {i,chip,suffix} of chips){
+        const current=i===playing;
+        chip.classList.toggle("ep-current",current);
+        const label=(current?action+" ":"▷ ")+name(i)+suffix;
+        if(chip.textContent!==label)chip.textContent=label;
+        chip.title=(current?action:"播放")+name(i)+suffix;
+        chip.setAttribute("aria-label",chip.title);
+      }
+    }
+    for(const event of mediaEvents)sound.addEventListener(event,refresh);
     function stop(){
-      ++serial;playing=0;player.hidden=true;sound.onloadedmetadata=null;sound.onerror=null;
+      ++serial;playing=0;player.hidden=true;sound.onloadedmetadata=null;sound.onerror=null;started.delete(sound);
       if(objectURL){sound.pause();sound.removeAttribute("src");sound.load();URL.revokeObjectURL(objectURL);objectURL=null;}
-      play.textContent="听本集";
+      refresh();
     }
     function highlight(i){
       selected=i;menu.value=String(i);prev.disabled=i<=1;next.disabled=i>=main.length;
-      play.textContent=playing===i?"回本集":"听本集";
+      refresh();
     }
     function go(t){
       if(!t)return;
@@ -121,8 +198,12 @@
     prev.onclick=()=>start(selected-1);next.onclick=()=>start(selected+1);
     menu.onchange=()=>start(+menu.value);
     back.onclick=()=>start(playing);close.onclick=stop;
+    transport.onclick=()=>{if(playing)listen(playing)};
     async function listen(i,transfer){
-      if(i===playing){start(i);return;}
+      if(i===playing){
+        if(!objectURL){stop();return}
+        return toggle(sound,refresh);
+      }
       stop();playing=i;const token=serial;
       back.textContent="回第 "+i+" 集";back.title=titles[i-1];sound.hidden=true;msg.hidden=false;msg.textContent="加载中…";player.hidden=false;
       highlight(selected);
@@ -132,10 +213,14 @@
         const bytes=transfer?.bytes||await fetchAudio("tia-"+id+"-v2-ep"+pad(i));
         if(token!==serial)return;
         objectURL=URL.createObjectURL(new Blob([bytes],{type:"audio/mpeg"}));
-        sound.onerror=fail;
-        if(transfer?.time)sound.onloadedmetadata=()=>{if(token===serial)sound.currentTime=transfer.time};
+        sound.onerror=()=>{if(sound.error)fail()};
+        if(transfer?.time)sound.onloadedmetadata=()=>{
+          sound.onloadedmetadata=null;
+          if(token===serial){sound.currentTime=transfer.time;refresh()}
+        };
         sound.src=objectURL;sound.setAttribute("aria-label",name(i)+" "+titles[i-1]);sound.hidden=false;msg.hidden=true;
-        if(!transfer||transfer.play)await sound.play().catch(()=>{});
+        refresh();
+        if(!transfer||transfer.play)await toggle(sound,refresh);
       }catch{fail();}
     }
     play.onclick=()=>listen(selected);
@@ -144,7 +229,9 @@
       const pin=el(pair.parentNode,"div","ep-pin"+(type?" ep-more":""));pair.before(pin);
       pin.dataset.episode=String(i);pin.dataset.part=type||"main";
       pin.id=type?"guide-"+n+"-"+z:"episode-"+i;
-      const chip=el(pin,"button","ep-chip","▷ "+name(i)+(type==="extra"?" · 补读":type==="check"?" · 清单":""));
+      const suffix=type==="extra"?" · 补读":type==="check"?" · 清单":"";
+      const chip=el(pin,"button","ep-chip","▷ "+name(i)+suffix);
+      chips.push({i,chip,suffix});
       chip.title="播放"+name(i);chip.onclick=()=>listen(i);
       if(!type){
         starts.set(i,pin);el(pin,"strong",null,titles[i-1]);
@@ -199,5 +286,5 @@
     reader={id,start,dispose(){win.removeEventListener("scroll",schedule);win.removeEventListener("resize",schedule);if(queued)win.cancelAnimationFrame(queued);stop()}};
     if(pending?.id===id){const t=pending;pending=null;start(t.ep);listen(t.ep,t);}
   }
-  window.tiaEpisodes={parts,mount,offer,reset};
+  window.tiaEpisodes={parts,mount,offer,watch,reset};
 })();

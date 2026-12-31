@@ -21,6 +21,10 @@ button{cursor:pointer;border:1px solid #8886;background:transparent;color:inheri
 #app{display:none;height:100dvh;flex-direction:column}
 #bar{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid #8884}
 #bar button{padding:6px 12px;font-size:14px}
+#bar{flex-wrap:wrap}
+#bar button{white-space:nowrap;min-height:36px}
+#bar .ep-audio-toggle{background:#15548b;color:white;border-color:#15548b;font-weight:600}
+@media(max-width:460px){#bar{gap:4px;padding:6px}#bar button{padding:6px 7px}#bar:has(.ep-audio-toggle) #path{display:none}#bar .ep-audio-toggle{margin-left:auto}}
 #path{flex:1;min-width:0;font-size:13px;opacity:.7;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 iframe{flex:1;width:100%;border:0;background:#fff}
 </style>
@@ -45,7 +49,7 @@ iframe{flex:1;width:100%;border:0;background:#fff}
   </div>
   <iframe id="frame" title="学习内容"></iframe>
 </div>
-<script src="tia-episodes.js?v=20261231-ep1"></script>
+<script src="tia-episodes.js?v=20270101-pause1"></script>
 <script src="tia-visuals.js?v=20261231-ep1"></script>
 <script>
 const CFG={salt:"aaQcFAnsIPf7HhFrjZhQQw==",iv:"D4rpv4taOM0XQmvr",pdfIv:"lPkWzhvAJzok1Uux",iter:600000};
@@ -127,6 +131,7 @@ function render(path,query,hash){
   const frame=$("frame");
   frame.onload=()=>{
     const d=frame.contentDocument;
+    window.tiaEpisodes?.watch?.(d);
     if(current&&current.path.startsWith("tia/")){fixEn(d);window.tiaVisuals.mount(d,decodePdf,openPdf,(el,text)=>renderEnglish(d,el,text));window.tiaEpisodes?.mount(d,d.defaultView.TIA_CHAPTER,s=>__examGetAudio(s,true));}else{window.tiaVisuals.release();}
     d.addEventListener("click",e=>{
       const a=e.target.closest("a");if(!a)return;
