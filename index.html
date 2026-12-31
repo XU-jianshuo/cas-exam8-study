@@ -21,7 +21,7 @@ button{cursor:pointer;border:1px solid #8886;background:transparent;color:inheri
 #app{display:none;height:100dvh;flex-direction:column}
 #bar{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid #8884}
 #bar button{padding:6px 12px;font-size:14px}
-#path{flex:1;font-size:13px;opacity:.7;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#path{flex:1;min-width:0;font-size:13px;opacity:.7;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 iframe{flex:1;width:100%;border:0;background:#fff}
 </style>
 </head>
@@ -45,7 +45,8 @@ iframe{flex:1;width:100%;border:0;background:#fff}
   </div>
   <iframe id="frame" title="学习内容"></iframe>
 </div>
-<script src="tia-visuals.js?v=20261231-chart1"></script>
+<script src="tia-episodes.js?v=20261231-ep1"></script>
+<script src="tia-visuals.js?v=20261231-ep1"></script>
 <script>
 const CFG={salt:"aaQcFAnsIPf7HhFrjZhQQw==",iv:"D4rpv4taOM0XQmvr",pdfIv:"lPkWzhvAJzok1Uux",iter:600000};
 const $=id=>document.getElementById(id);
@@ -64,7 +65,10 @@ async function unlock(pw){
   const stream=new Blob([plain]).stream().pipeThrough(new DecompressionStream("gzip"));
   FILES=JSON.parse(await new Response(stream).text());
   $("lock").style.display="none";$("app").style.display="flex";
-  nav("study/index.html","","",true);
+  const params=new URLSearchParams(location.search),series=params.get("tia"),episode=Number(params.get("ep")||1);
+  if((series==="d5"||series==="d6")&&Number.isInteger(episode)&&episode>=1&&episode<=(series==="d5"?8:10))
+    nav("tia/index.html","chapter="+series,"episode-"+episode,true);
+  else nav("study/index.html","","",true);
 }
 $("form").addEventListener("submit",async e=>{
   e.preventDefault();$("err").textContent="解密中…";
@@ -82,6 +86,7 @@ function resolve(base,rel){
   return parts.join("/");
 }
 function render(path,query,hash){
+  window.tiaEpisodes?.reset();
   let html=FILES[path];
   if(html==null){html="<!doctype html><meta charset=utf-8><body style='font-family:sans-serif;padding:24px'><h2>未找到</h2><p>"+path+"</p>";}
   if(!/\.html?$/.test(path)){
@@ -122,7 +127,7 @@ function render(path,query,hash){
   const frame=$("frame");
   frame.onload=()=>{
     const d=frame.contentDocument;
-    if(current&&current.path.startsWith("tia/")){fixEn(d);window.tiaVisuals.mount(d,decodePdf,openPdf,(el,text)=>renderEnglish(d,el,text));}else{window.tiaVisuals.release();}
+    if(current&&current.path.startsWith("tia/")){fixEn(d);window.tiaVisuals.mount(d,decodePdf,openPdf,(el,text)=>renderEnglish(d,el,text));window.tiaEpisodes?.mount(d,d.defaultView.TIA_CHAPTER,s=>__examGetAudio(s,true));}else{window.tiaVisuals.release();}
     d.addEventListener("click",e=>{
       const a=e.target.closest("a");if(!a)return;
       if(a.dataset.nav){e.preventDefault();nav(a.dataset.nav,a.dataset.query,a.dataset.hash);return;}
@@ -149,7 +154,7 @@ function parseEnBlocks(text){
     .replace(/([A-Za-z])\s+\./g,"$1.").replace(/\s{2,}/g," ").trim();
   const lines=String(text).split("\n").filter(l=>{
     const t=l.trim();
-    if(/^©/.test(t))return false;
+    if(/^©/.test(t)||/^D\.[56]\.\s+.*\s{6,}\S/.test(t))return false;
     if(/^[A-D]\.\d+\.\s/.test(t)&&/Chapter|Bahnemann|ASOP|ISO/.test(t)&&t.length>40)return false;
     return true;
   });
@@ -264,8 +269,10 @@ function fixEn(d){
   st.textContent=".pair>.en{white-space:normal!important}.pair>.en p{margin:.55em 0}.en-pre{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.86em;line-height:1.5;overflow-x:auto;white-space:pre;background:#f2f5f8;border:1px solid #d9e1e9;border-radius:8px;padding:10px 12px;margin:.6em 0}";
   d.head.append(st);
   d.querySelectorAll(".pair>.en").forEach(el=>{
-    const row=el.closest("#page-177 .pair");
-    const source=row&&d.defaultView.TIA_CHAPTER?.pages?.find(p=>p.n===177)?.sections?.[Number(row.id.split("-s").pop())-1]?.en;
+    const row=el.closest(".pair"),n=Number(el.closest(".page")?.id.slice(5));
+    // The iframe may have already formatted these paragraphs. Parsing their
+    // joined text again loses line breaks, issue headings and genuine tables.
+    const source=row&&n>=157&&n<=203&&d.defaultView.TIA_CHAPTER?.pages?.find(p=>p.n===n)?.sections?.[Number(row.id.split("-s").pop())-1]?.en;
     const text=source||el.textContent;el.textContent="";renderEnglish(d,el,text);
   });
 }
@@ -292,15 +299,17 @@ function nav(path,query,hash,reset){
 }
 $("back").onclick=()=>{const prev=stack.pop();if(prev){current=prev;render(prev.path,prev.query,prev.hash);}};
 $("home").onclick=()=>nav("study/index.html","","",true);
-$("lockbtn").onclick=()=>{window.tiaVisuals.release();FILES=null;KEY=null;stack=[];current=null;localStorage.removeItem("exam8.pw");$("pw").value="";$("app").style.display="none";$("lock").style.display="flex";$("frame").srcdoc="";};
+$("lockbtn").onclick=()=>{window.tiaEpisodes?.reset();window.tiaVisuals.release();FILES=null;KEY=null;stack=[];current=null;localStorage.removeItem("exam8.pw");$("pw").value="";$("app").style.display="none";$("lock").style.display="flex";$("frame").srcdoc="";};
 
-async function __examGetAudio(slug){
+async function __examGetAudio(slug,fromReader=false){
+  const owner=$("frame").contentDocument;
   if(!KEY) throw new Error("locked");
   if(!/^[a-z0-9-]+$/.test(String(slug||""))) throw new Error("bad slug");
   const buf=await (await fetch("podcast/audio/"+slug+".bin",{cache:"no-store"})).arrayBuffer();
   const bytes=new Uint8Array(buf);
   if(bytes.length<13) throw new Error("short audio");
   const plain=await crypto.subtle.decrypt({name:"AES-GCM",iv:bytes.slice(0,12)},KEY,bytes.slice(12));
+  if(!fromReader&&owner===$("frame").contentDocument&&KEY)window.tiaEpisodes?.offer(slug,plain,owner,nav);
   return plain;
 }
 window.__examGetAudio=__examGetAudio;

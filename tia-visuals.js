@@ -137,17 +137,23 @@
       if(!Number.isInteger(n)||n<2||n>203)continue;
       const source=pages.get(n);
       const entries=manifest[n]||[];
+      const cuts=window.tiaEpisodes?.parts(data?.id,n,source)||[];
       for(const [lang,idx,offset] of [["zh",6,7],["en",4,5]]){
         const run=lang==="zh"?d.defaultView?.rich:english;
-        if(!run||!source||!entries.length)continue;
+        if(!run||!source||(!entries.length&&!cuts.length))continue;
         section.querySelectorAll(".pair").forEach((pair,j)=>{
           const col=pair.querySelector("."+lang),text=source[j]?.[lang];
-          const marks=entries.map((r,k)=>({r,k})).filter(a=>a.r[idx]===j).sort((a,b)=>a.r[offset]-b.r[offset]);
+          const marks=entries.map((r,k)=>({r,k})).filter(a=>a.r[idx]===j);
+          if(j===0)for(const cut of cuts)marks.push({split:cut[lang==="zh"?1:2]});
+          const position=m=>m.split??m.r[offset];
+          marks.sort((a,b)=>position(a)-position(b));
           if(!col||typeof text!=="string"||!marks.length)return;
           const lines=text.split("\n");col.replaceChildren();let from=0;
-          for(const {r,k} of marks){
-            const at=Math.min(lines.length,Math.max(from,r[offset]));
+          for(const mark of marks){
+            const {r,k,split}=mark;
+            const at=Math.min(lines.length,Math.max(from,position(mark)));
             if(at>from)run(col,lines.slice(from,at).join("\n"));
+            if(split!=null){const divider=add(col,"span");divider.className="ep-split";divider.hidden=true;from=at;continue;}
             const box=add(col,"figure");box.className="tia-figure";box.dataset.figure=n+"-"+(k+1);
             const label=lang==="zh"?"原版图 · 第 "+n+" 页":"Original figure · p. "+n;
             // Reserve the final space before lazy loading; use the width
